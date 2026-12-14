@@ -184,10 +184,16 @@ def factorise_lattice_monomials(monomial_sum: MonomialSum, argument_indices: tup
     gem.gem.Node
         The factorised expression.
     """
+    def argument_order(factor: Node) -> tuple[int, ...]:
+        return tuple(i for i, index in enumerate(argument_indices) if index in factor.free_indices)
+
     groups = OrderedDict()
     for term in monomial_sum:
-        outer = tuple(a for a in term.atomics if not set(a.free_indices).intersection(term.sum_indices))
-        inner = [a for a in term.atomics if a not in outer]
+        # Order the factors by argument so that the products B[i, q] B[j, q]
+        # and B[j, q] B[i, q] share the same reduction over q.
+        factors = sorted(term.atomics, key=argument_order)
+        outer = tuple(a for a in factors if not set(a.free_indices).intersection(term.sum_indices))
+        inner = [a for a in factors if a not in outer]
         expression = contraction(make_product([*inner, term.rest], term.sum_indices))
         # Keep each reduction as one factor, so that equal reductions match.
         _, factors = traverse_product(expression, stop_at=lambda node: isinstance(node, IndexSum))
