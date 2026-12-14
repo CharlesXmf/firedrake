@@ -77,6 +77,20 @@ def test_collapsed_quadrature_residual(simplex_mesh, family, variant, degree):
     assert np.allclose(b_collapsed.dat.data, b.dat.data, rtol=1e-10, atol=1e-10)
 
 
+def test_bernstein_laplacian_invariant_under_constant_shift():
+    mesh = UnitTriangleMesh()
+    V = FunctionSpace(mesh, "Bernstein", 3)
+    v = TestFunction(V)
+    # Use integers so that the shift preserves every coefficient difference exactly.
+    coefficients = np.arange(V.dim(), dtype=float)
+    u = Function(V, val=coefficients)
+    shifted = Function(V, val=coefficients + 2**40)
+
+    expected = assemble(inner(grad(u), grad(v)) * dx(scheme="canonical"))
+    result = assemble(inner(grad(shifted), grad(v)) * dx(scheme="collapsed"))
+    np.testing.assert_allclose(result.dat.data_ro, expected.dat.data_ro, atol=1e-12, rtol=1e-12)
+
+
 @pytest.mark.parametrize(("family", "variant"),
                          [("DG", "integral"), ("CG", "integral"), ("Bernstein", None)])
 @pytest.mark.parametrize("degree", [1, 3])
