@@ -492,18 +492,14 @@ def set_quad_rule(params, cell, integral_type, functions):
 
 def index_orderings(quadrature_indices: Sequence[gem.Index], return_variables: Sequence[gem.Node],
                     assignments: Sequence[tuple[gem.Node, gem.Node]]) -> tuple[tuple[gem.Index, ...], ...]:
-    """Return the index orderings that can give the kernel with the least temporary storage.
+    """Return loop orders that can keep a quadrature sum in a scalar.
 
-    The caller compiles the assignments with each index ordering and keeps
-    the result that stores the fewest values. The default index ordering
-    puts the quadrature indices before the argument indices. A sum over
-    quadrature indices whose free indices are all argument indices must
-    then store one value for each value of its free indices. The other
-    index ordering puts the quadrature indices of such sums after the
-    argument indices, so that each sum stores one value.
-    For example, ``A[i] = 2 * sum_q B[i, q]`` stores ``sum_q B[i, q]`` for
-    each ``i`` with the default index ordering, and one value with the other
-    index ordering.
+    For each partial sum, put its remaining quadrature indices first,
+    then the argument indices, then the other quadrature indices.
+    For example, for ``T[i, q] = sum_r B[i, r] * f[q, r]``,
+    the loop order ``q, i, r`` can accumulate into a scalar and read a
+    contiguous row of B. Also try all quadrature indices first so that
+    operations at the same point can share a loop.
 
     Parameters
     ----------
@@ -517,28 +513,29 @@ def index_orderings(quadrature_indices: Sequence[gem.Index], return_variables: S
     Returns
     -------
     tuple[tuple[gem.Index, ...], ...]
-        The default index ordering, and possibly one other.
+        The candidate loop orders. For equal storage, prefer a reduction
+        over a quadrature index in the innermost loop.
     """
-    split_argument_indices = tuple(chain(*(var.index_ordering()
-                                           for var in return_variables)))
-    quadrature_indices = tuple(quadrature_indices)
-    default = quadrature_indices + split_argument_indices
-    summed = set()
+    split_argument_indices = tuple(dict.fromkeys(chain.from_iterable(
+        var.index_ordering() for var in return_variables)))
+    quadrature_indices = tuple(dict.fromkeys(quadrature_indices))
+    quadrature = set(quadrature_indices)
+    orderings = {}
     for variable, expression in assignments:
         argument_indices = set(variable.free_indices)
         if (isinstance(expression, gem.IndexSum)
                 and set(expression.free_indices) == argument_indices):
             # This sum adds into the output variable, so it stores nothing.
             continue
+        available = argument_indices | quadrature
         for node in traversal((expression,)):
-            if (isinstance(node, gem.IndexSum)
-                    and set(node.free_indices) <= argument_indices):
-                summed.update(node.multiindex)
-    if not summed:
-        return (default,)
-    first = tuple(i for i in quadrature_indices if i not in summed)
-    last = tuple(i for i in quadrature_indices if i in summed)
-    return (default, first + split_argument_indices + last)
+            if (isinstance(node, gem.IndexSum) and not quadrature.isdisjoint(node.multiindex)
+                    and available.issuperset(node.free_indices)):
+                outer = tuple(i for i in quadrature_indices if i in node.free_indices)
+                inner = tuple(i for i in quadrature_indices if i not in node.free_indices)
+                orderings[outer + split_argument_indices + inner] = None
+    orderings[quadrature_indices + split_argument_indices] = None
+    return tuple(orderings)
 
 
 def _storage_cost(impero_c):
