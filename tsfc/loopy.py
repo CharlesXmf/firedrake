@@ -200,25 +200,28 @@ class LoopyContext(object):
             self.gem_to_pymbolic[node] = pym
         return pym
 
-    def lattice_rank(self, component):
-        """Look up the compact rank of the active simplex lattice point.
+    def lattice_rank(self, component: tuple[gem.JaggedIndex, ...]) -> p.Sum:
+        """Return the compact rank of a point on a simplex lattice.
 
-        A simplex lattice is stored along one compact dimension, so a
-        temporary indexed by the lattice is subscripted by the rank of
-        the point rather than by the lattice indices themselves. The
-        ranks are tabulated once per lattice shape, which keeps the
-        lattice visible in the AST and keeps the polynomial that defines
-        the rank out of the loop body.
+        Parameters
+        ----------
+        component
+            The indices of the lattice in loop order.
+
+        Returns
+        -------
+        pymbolic.primitives.Sum
+            The index of the point in lexicographic order.
         """
-        # Equal degree and dimension describe a simplex lattice fully,
-        # so every lattice of one shape shares a single table.
+        # Store the rank of the first point of each row. The last index
+        # then selects consecutive entries without an indirect lookup.
         shape = (component[0].extent, len(component))
         if shape not in self.lattice_ranks:
-            self.lattice_ranks[shape] = (p.Variable(self.name_gen("lattice_rank")),
-                                         simplex_lattice_ranks(component))
+            offsets = simplex_lattice_ranks(component)[..., 0].copy()
+            self.lattice_ranks[shape] = (p.Variable(self.name_gen("lattice_offset")), offsets)
         table, _ = self.lattice_ranks[shape]
-        return p.Subscript(table, tuple(self.active_indices[index]
-                                        for index in component))
+        *prefix, last = (self.active_indices[index] for index in component)
+        return p.Subscript(table, tuple(prefix)) + last
 
     def lattice_rank_tables(self):
         """Declare a read-only table for each tabulated simplex lattice."""
