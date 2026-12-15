@@ -186,8 +186,8 @@ class LoopyContext(object):
         node
             The variable or temporary to read.
         replacements
-            Override the bound indices of an inlined component tensor
-            before computing the compact rank of each lattice.
+            The values to replace the bound indices of an inlined
+            component tensor when computing the compact lattice rank.
 
         Returns
         -------
@@ -226,7 +226,7 @@ class LoopyContext(object):
         component
             The indices of the lattice in loop order.
         active
-            Map each index to its value at this access.
+            The mapping from each lattice index to its value at this access.
 
         Returns
         -------
