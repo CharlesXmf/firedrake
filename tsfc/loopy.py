@@ -176,13 +176,30 @@ class LoopyContext(object):
         else:
             return pym, ()
 
-    # Generate pym variable or subscript
-    def pymbolic_variable(self, node):
+    def pymbolic_variable(self, node: gem.Node,
+                          replacements: dict[gem.Index, p.ExpressionNode | int] | None = None
+                          ) -> p.Variable | p.Subscript:
+        """Return the variable or subscript for a GEM node.
+
+        Parameters
+        ----------
+        node
+            The variable or temporary to read.
+        replacements
+            Override the bound indices of an inlined component tensor
+            before computing the compact rank of each lattice.
+
+        Returns
+        -------
+        pymbolic.primitives.Variable | pymbolic.primitives.Subscript
+            The expression for the stored value.
+        """
         pym = self._gem_to_pym_var(node)
         if node in self.compact_indices:
+            active = self.active_indices if replacements is None else self.active_indices | replacements
             indices = tuple(
-                self.lattice_rank(item) if isinstance(item, tuple)
-                else self.active_indices[item]
+                self.lattice_rank(item, active) if isinstance(item, tuple)
+                else active[item]
                 for item in self.compact_indices[node])
             return p.Subscript(pym, indices) if indices else pym
         if node in self.indices:
@@ -200,13 +217,16 @@ class LoopyContext(object):
             self.gem_to_pymbolic[node] = pym
         return pym
 
-    def lattice_rank(self, component: tuple[gem.JaggedIndex, ...]) -> p.Sum:
+    def lattice_rank(self, component: tuple[gem.JaggedIndex, ...],
+                     active: dict[gem.Index, p.ExpressionNode | int]) -> p.Sum:
         """Return the compact rank of a point on a simplex lattice.
 
         Parameters
         ----------
         component
             The indices of the lattice in loop order.
+        active
+            Map each index to its value at this access.
 
         Returns
         -------
@@ -220,7 +240,7 @@ class LoopyContext(object):
             offsets = simplex_lattice_ranks(component)[..., 0].copy()
             self.lattice_ranks[shape] = (p.Variable(self.name_gen("lattice_offset")), offsets)
         table, _ = self.lattice_ranks[shape]
-        *prefix, last = (self.active_indices[index] for index in component)
+        *prefix, last = (active[index] for index in component)
         return p.Subscript(table, tuple(prefix)) + last
 
     def lattice_rank_tables(self):
@@ -659,11 +679,7 @@ def _expression_indexed(expr, ctx):
             and aggregate not in ctx.gem_to_pymbolic):
         body, = aggregate.children
         if body in ctx.gem_to_pymbolic:
-            replacements = dict(zip(aggregate.multiindex, expr.multiindex))
-            multiindex = tuple(replacements.get(index, index)
-                               for index in ctx.indices[body])
-            rank = ctx.fetch_multiindex(multiindex)
-            return p.Subscript(ctx._gem_to_pym_var(body), rank)
+            return ctx.pymbolic_variable(body, dict(zip(aggregate.multiindex, rank)))
 
     var = expression(aggregate, ctx)
     if isinstance(var, p.Subscript):

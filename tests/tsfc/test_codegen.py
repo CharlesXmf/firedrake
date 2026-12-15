@@ -1,7 +1,9 @@
+import loopy as lp
 import numpy
 import pytest
 
 from gem import gem
+import tsfc.loopy
 from tsfc import impero, impero_utils
 from gem.gem import Index, Indexed, IndexSum, Product, Variable
 
@@ -27,9 +29,6 @@ def test_loop_fusion():
 
 
 def test_jagged_index_codegen():
-    import loopy as lp
-    import tsfc.loopy
-
     n = 4
     extent = n + 1
     npts = 3
@@ -64,6 +63,30 @@ def test_jagged_index_codegen():
     knl(c=c, u=u_out)
     u_ref = numpy.tensordot(c[morton], B, axes=((0, 1), (0, 1)))
     assert numpy.allclose(u_out, u_ref, rtol=1e-14)
+
+
+def test_componenttensor_on_simplex_lattice():
+    # Read a row of the contraction after summing over the last axis.
+    p = gem.JaggedIndex(extent=3)
+    q = gem.JaggedIndex(extent=3, parents=(p,))
+    i, j, k = gem.indices(3)
+    values = numpy.arange(3 * 3 * 2 * 2, dtype=float).reshape(3, 3, 2, 2)
+    rows = numpy.array([1, 0], dtype=gem.uint_type)
+    total = IndexSum(gem.Literal(values)[p, q, i, j], (j,))
+    table = gem.ComponentTensor(total, (i,))
+    row = gem.VariableIndex(gem.Literal(rows, dtype=gem.uint_type)[k])
+    result = Variable("result", (2, 3, 3))
+    assignments = [(result[k, p, q], table[row])]
+    impero_c = impero_utils.compile_gem(assignments, (k, p, q, i, j))
+    args = [lp.GlobalArg("result", dtype=numpy.float64, shape=result.shape)]
+    kernel, _ = tsfc.loopy.generate(impero_c, args, numpy.float64)
+    kernel = kernel.copy(target=lp.ExecutableCTarget()).executor()
+
+    output = numpy.zeros(result.shape)
+    kernel(result=output)
+    expected = values.sum(axis=-1).transpose(2, 0, 1)[rows]
+    inside = numpy.indices(result.shape[1:]).sum(axis=0) < p.extent
+    assert numpy.array_equal(output, inside * expected)
 
 
 def test_componenttensor_sharing_uses_scalar_temporary():
