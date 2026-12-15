@@ -113,6 +113,7 @@ def _factorise(pairs, quadrature_indices, preserve_maps):
 
     # Final factorisation
     plan = []
+    row_indices = {}
     for variable in narrow_variables:
         monomial_sum = delta_simplified[variable]
         # Collect sum indices applicable to the current MonomialSum
@@ -121,12 +122,22 @@ def _factorise(pairs, quadrature_indices, preserve_maps):
         sum_indices = ([i for i in quadrature_indices if i in sum_indices]
                        + sorted(sum_indices.difference(quadrature_indices),
                                 key=lambda index: index.count))
-        # Apply sum factorisation combined with COFFEE technology
-        if any(isinstance(index, JaggedIndex) for index in variable.free_indices):
-            expression = factorise_lattice_monomials(monomial_sum, variable.index_ordering())
+        ordering = variable.index_ordering()
+        if any(isinstance(index, JaggedIndex) for index in ordering):
+            # When a coefficient couples the axes, contract the first
+            # axis first. This lets the terms share factors on the later
+            # axes before summing over their quadrature points.
+            def couples_axes(rest: Node) -> bool:
+                _, factors = traverse_product(rest, stop_at=lambda node: isinstance(node, IndexSum))
+                return any(set(sum_indices).issubset(f.free_indices) for f in factors)
+
+            if len(monomial_sum) > 1 and len(sum_indices) > 1 and all(couples_axes(m.rest) for m in monomial_sum):
+                expression = sum_factorise(variable, sum_indices[::-1], monomial_sum)
+            else:
+                expression = factorise_lattice_monomials(monomial_sum, ordering)
         else:
             expression = sum_factorise(variable, sum_indices, monomial_sum)
-            expression = tabulate_indirect_contractions(expression)
+        expression = tabulate_indirect_contractions(expression, row_indices, ordering)
         plan.append((variable, expression))
     return tuple(plan)
 
