@@ -499,7 +499,9 @@ def index_orderings(quadrature_indices: Sequence[gem.Index], return_variables: S
     For example, for ``T[i, q] = sum_r B[i, r] * f[q, r]``,
     the loop order ``q, i, r`` can accumulate into a scalar and read a
     contiguous row of B. Also try all quadrature indices first so that
-    operations at the same point can share a loop.
+    operations at the same point can share a loop. Try the order of
+    the nested reductions, from the outermost to the innermost, so that
+    each partial sum can consume the preceding one as soon as it is ready.
 
     Parameters
     ----------
@@ -523,17 +525,21 @@ def index_orderings(quadrature_indices: Sequence[gem.Index], return_variables: S
     orderings = {}
     for variable, expression in assignments:
         argument_indices = set(variable.free_indices)
-        if (isinstance(expression, gem.IndexSum)
-                and set(expression.free_indices) == argument_indices):
-            # This sum adds into the output variable, so it stores nothing.
-            continue
+        direct = isinstance(expression, gem.IndexSum) and set(expression.free_indices) == argument_indices
         available = argument_indices | quadrature
+        reductions = {}
         for node in traversal((expression,)):
             if (isinstance(node, gem.IndexSum) and not quadrature.isdisjoint(node.multiindex)
                     and available.issuperset(node.free_indices)):
+                reductions.update(dict.fromkeys(i for i in node.multiindex if i in quadrature))
+                if direct:
+                    # The outer sum already accumulates into the output.
+                    continue
                 outer = tuple(i for i in quadrature_indices if i in node.free_indices)
                 inner = tuple(i for i in quadrature_indices if i not in node.free_indices)
                 orderings[outer + split_argument_indices + inner] = None
+        if len(reductions) == len(quadrature):
+            orderings[tuple(reductions) + split_argument_indices] = None
     orderings[quadrature_indices + split_argument_indices] = None
     return tuple(orderings)
 
